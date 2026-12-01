@@ -228,7 +228,17 @@ function bindPage(){
   const play=document.querySelector("#playDictation");
   if(play){
     const item=[...dictations].sort((a,b)=>Math.abs(a.level-state.level)-Math.abs(b.level-state.level))[0];
-    const speak=()=>{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(item.text);const voices=speechSynthesis.getVoices();const ca=voices.find(v=>/^ca(-|_|$)/i.test(v.lang)||v.lang.toLowerCase().includes("ca");if(ca)u.voice=ca;u.lang="ca-ES";u.rate=state.voiceRate;speechSynthesis.speak(u)};
+    const speak=()=>{
+      speechSynthesis.cancel();
+      const voices=speechSynthesis.getVoices();
+      const ca=voices.find(v=>/^ca(-|_|$)/i.test(v.lang)||v.lang.toLowerCase().includes("ca"));
+      if(!ca){
+        document.querySelector("#dictationStatus").textContent="No hi ha veu catalana: pots llegir el text original després de corregir.";
+        toast("No s’ha detectat una veu catalana. Continues en mode lectura.");
+        return;
+      }
+      const u=new SpeechSynthesisUtterance(item.text);u.voice=ca;u.lang="ca-ES";u.rate=state.voiceRate;speechSynthesis.speak(u);
+    };
     play.onclick=speak;
     const repeat=document.querySelector("#repeatPhrase");if(repeat)repeat.onclick=speak;
     const speed=document.querySelector("#voiceSpeed");if(speed)speed.onchange=()=>{state.voiceRate=parseFloat(speed.value);save()};
@@ -277,7 +287,7 @@ function bindPage(){
   const top=document.querySelector("#themeTop");if(top)top.onclick=toggleTheme;
 }
 
-function normalize(s){return s.toLocaleLowerCase("ca").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[’']/g,"'").replace(/\s+/g," ").replace(/[.,;:!?]+$/,"").trim()}
+function normalize(s){return s.toLocaleLowerCase("ca").replace(/[’]/g,"'").replace(/[.,;:!?]+$/,"").replace(/\s+/g," ").trim()}
 function words(s){return s.trim().toLocaleLowerCase("ca").replace(/[.,;:!?]/g,"").split(/\s+/).filter(Boolean)}
 function compareText(original,answer){
   const a=words(original),b=words(answer);let matches=0;const n=Math.max(a.length,b.length);
