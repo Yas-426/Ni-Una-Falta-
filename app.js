@@ -3,24 +3,57 @@ import {curriculum,dictations,completions,corrections,reviewTopics,levelBands} f
 const STORE="ni-una-falta-progress-v1";
 const defaultState={
   name:"Estudiant",level:1,xp:0,streak:0,lastPractice:"",completed:0,studySeconds:0,accuracy:0,
-  attempts:0,perfect:0,theme:"light",voiceRate:.82,history:[],mistakes:{},daily:{},achievements:[]
+  attempts:0,perfect:0,theme:"light",voiceRate:.82,history:[],mistakes:{},daily:{},achievements:[],
+  drafts:{},sessions:[]
 };
 let state=load();
-let route=location.hash.slice(1)||"dashboard";
+let route=location.hash.slice(1)||state.lastRoute||"dashboard";
 let studyStart=Date.now();
+const sessionId=`${Date.now()}-${Math.random().toString(36).slice(2,8)}`;
 
-function load(){try{return {...defaultState,...JSON.parse(localStorage.getItem(STORE)||"{}")};}catch{return {...defaultState}}}
-function save(){localStorage.setItem(STORE,JSON.stringify(state))}
+function load(){
+  try{
+    const saved=JSON.parse(localStorage.getItem(STORE)||"{}");
+    const merged={...defaultState,...saved};
+    merged.level=Math.min(curriculum.length,Math.max(1,Number(merged.level)||1));
+    merged.drafts=merged.drafts||{};
+    merged.sessions=Array.isArray(merged.sessions)?merged.sessions:[];
+    return merged;
+  }catch{return {...defaultState,drafts:{},sessions:[]}}
+}
+function save(){
+  if(state.sessions.length){
+    const active=state.sessions.find(s=>s.id===sessionId);
+    if(active){active.lastActive=new Date().toISOString();active.route=route}
+  }
+  localStorage.setItem(STORE,JSON.stringify(state));
+}
+function beginSession(){
+  state.sessions.unshift({id:sessionId,startedAt:new Date().toISOString(),lastActive:new Date().toISOString(),route,completed:0,xp:0});
+  state.sessions=state.sessions.slice(0,20);
+  save();
+}
+function pickExercise(pool){return [...pool].sort((a,b)=>Math.abs(a.level-state.level)-Math.abs(b.level-state.level)||a.level-b.level)[0]}
+function draftKey(id){return `${route}:${id}`}
+function bindDrafts(){
+  document.querySelectorAll("[data-draft]").forEach(el=>{
+    const key=el.dataset.draft;
+    if(Object.prototype.hasOwnProperty.call(state.drafts,key))el.value=state.drafts[key];
+    el.addEventListener("input",()=>{state.drafts[key]=el.value;save()});
+  });
+}
 function esc(s){const d=document.createElement("div");d.textContent=s;return d.innerHTML}
 function xpForNext(l){return curriculum[l-1]?.xp||100}
 function getXPInLevel(){let prev=0;for(let i=0;i<state.level-1;i++)prev+=xpForNext(i+1);return state.xp-prev}
 function levelProgress(){const target=xpForNext(state.level);return Math.min(100,Math.round(getXPInLevel()/target*100))}
 function addXP(amount,meta){
   state.xp+=amount;state.completed++;state.studySeconds+=Math.max(30,Math.round((Date.now()-studyStart)/1000));
-  state.history.unshift({date:new Date().toISOString(),title:meta.title,category:meta.category,score:meta.score});
+  state.history.unshift({date:new Date().toISOString(),title:meta.title,category:meta.category,score:meta.score,sessionId});
   state.history=state.history.slice(0,100);
+  const active=state.sessions.find(s=>s.id===sessionId);
+  if(active){active.completed++;active.xp+=amount}
   let up=false;
-  while(state.level<200&&state.xp>=curriculum.slice(0,state.level).reduce((sum,x)=>sum+xpForNext(x.level),0)){
+  while(state.level<curriculum.length&&state.xp>=curriculum.slice(0,state.level).reduce((sum,x)=>sum+xpForNext(x.level),0)){
     state.level++;up=true;
   }
   updateAchievements();save();
@@ -32,7 +65,8 @@ function updateAchievements(){
   const checks=[
     ["primera-passa",state.completed>=1,"Primera passa"],["sense-faltes",state.perfect>=1,"Sense faltes"],
     ["constancia",state.streak>=7,"Constància"],["domini",state.level>=20,"Domini ortogràfic"],
-    ["excel·lencia",state.level>=100,"Excel·lència"],["mestre",state.level>=200,"Mestre de la llengua"]
+    ["excel·lencia",state.level>=100,"Excel·lència"],["mestre",state.level>=200,"Mestre de la llengua"],
+    ["excel·lencia-escrita",state.level>=300,"Excel·lència escrita"]
   ];
   for(const [id,ok,name]of checks){if(ok&&!state.achievements.includes(id))state.achievements.push(id)}
   const today=new Date().toISOString().slice(0,10);
@@ -40,7 +74,7 @@ function updateAchievements(){
 }
 function toast(message){const el=document.createElement("div");el.className="toast";el.textContent=message;document.body.appendChild(el);setTimeout(()=>el.remove(),2800)}
 function navigate(name){location.hash=name}
-window.addEventListener("hashchange",()=>{route=location.hash.slice(1)||"dashboard";render();window.scrollTo({top:0,behavior:"smooth"})});
+window.addEventListener("hashchange",()=>{route=location.hash.slice(1)||"dashboard";state.lastRoute=route;save();render();window.scrollTo({top:0,behavior:"smooth"})});
 
 function icons(name){
   return {dashboard:"⌂",dictation:"◉",completion:"▣",correction:"✓",review:"◫",daily:"✦",stats:"⌁",settings:"⚙"}[name]||"·";
@@ -72,11 +106,11 @@ function formatTime(s){const h=Math.floor(s/3600),m=Math.floor(s%3600/60);return
 
 function dashboard(){
   const accuracy=state.attempts?Math.round(state.accuracy/state.attempts):0;
-  const next=curriculum.find(c=>c.level===state.level)||curriculum[199];
+  const next=curriculum[state.level-1]||curriculum[curriculum.length-1];
   return `<div class="page-head"><div><span class="eyebrow">Tauler principal</span><h1>Hola, ${esc(state.name)}</h1><p class="muted">Segueix practicant: un petit esforç diari fa una gran diferència.</p></div></div>
   <div class="grid dashboard-grid">
     <div class="grid" style="gap:16px">
-      <section class="card level-card"><span>El teu progrés actual</span><h2>Nivell ${state.level}</h2><div class="progress-track"><div class="progress-fill" style="width:${levelProgress()}%"></div></div><div class="level-meta"><span>${getXPInLevel()} / ${xpForNext(state.level)} XP</span><span>${levelProgress()}%</span></div></section>
+      <section class="card level-card"><span>El teu progrés actual</span><h2>Nivell ${state.level} <small style="font-size:14px;opacity:.8">/ ${curriculum.length}</small></h2><div class="progress-track"><div class="progress-fill" style="width:${levelProgress()}%"></div></div><div class="level-meta"><span>${getXPInLevel()} / ${xpForNext(state.level)} XP</span><span>${levelProgress()}%</span></div></section>
       <section class="grid metrics">
         ${metric("🔥",`${state.streak}`, "Dies de ratxa")}
         ${metric("✓",`${accuracy}%`, "Percentatge d'encerts")}
@@ -85,7 +119,7 @@ function dashboard(){
       <section class="card recommendation"><span class="eyebrow">Recomanació</span><h2>Continua amb el nivell ${state.level}</h2><p class="muted">${esc(next.objective)}</p><button class="primary-btn" data-route="${routeForLevel(state.level)}">Iniciar activitat</button></section>
     </div>
     <aside class="grid" style="gap:16px;align-content:start">
-      <section class="card"><span class="eyebrow">Resum</span><h2>${state.xp} XP</h2><p class="muted">Temps d'estudi: <strong>${formatTime(state.studySeconds)}</strong></p><div class="activity-row"><span>Perfectes</span><strong>${state.perfect}</strong></div><div class="activity-row"><span>Historial</span><strong>${state.history.length}</strong></div></section>
+      <section class="card"><span class="eyebrow">Resum</span><h2>${state.xp} XP</h2><p class="muted">Temps d'estudi: <strong>${formatTime(state.studySeconds)}</strong></p><div class="activity-row"><span>Perfectes</span><strong>${state.perfect}</strong></div><div class="activity-row"><span>Sessions</span><strong>${state.sessions.length}</strong></div></section>
       <section class="card"><span class="eyebrow">Objectiu següent</span><h2>${esc(next.title)}</h2><p class="muted">${esc(next.focus||next.objective)}</p></section>
     </aside>
   </div>
@@ -104,11 +138,12 @@ function shortcut(route,icon,title,sub){return `<button class="shortcut" data-ro
 function routeForLevel(level){if(level%3===0)return "correction";if(level%3===2)return "completion";return "dictation"}
 
 function exerciseShell(title,sub,content,side){
-  return `<div class="page-head"><div><span class="eyebrow">${esc(sub)}</span><h1>${esc(title)}</h1></div></div><div class="mode-layout"><section class="card exercise-card">${content}</section><aside class="card"><span class="eyebrow">Objectiu</span><h3>Nivell ${state.level}</h3><p class="muted">${esc(curriculum[state.level-1].objective)}</p><hr style="border:0;border-top:1px solid var(--line)"><p><strong>Dificultat</strong><br><span class="status-pill">${"★".repeat(curriculum[state.level-1].difficulty)}${"☆".repeat(5-curriculum[state.level-1].difficulty)}</span></p>${side||""}</aside></div>`;
+  const item=curriculum[state.level-1];
+  return `<div class="page-head"><div><span class="eyebrow">${esc(sub)}</span><h1>${esc(title)}</h1></div></div><div class="mode-layout"><section class="card exercise-card">${content}</section><aside class="card"><span class="eyebrow">Objectiu</span><h3>Nivell ${state.level} / ${curriculum.length}</h3><p class="muted">${esc(item.objective)}</p><hr style="border:0;border-top:1px solid var(--line)"><p><strong>Dificultat</strong><br><span class="status-pill">${item.difficulty}/10 · ${esc(item.title)}</span></p>${side||""}</aside></div>`;
 }
 
 function dictationPage(){
-  const item=[...dictations].sort((a,b)=>Math.abs(a.level-state.level)-Math.abs(b.level-state.level))[0];
+  const item=pickExercise(dictations);
   const cat="Dictat";
   return exerciseShell("Dictat","Comprensió i ortografia",`
     <div style="display:flex;justify-content:space-between"><h2>${esc(item.title)}</h2><span class="status-pill">Nivell ${item.level}</span></div>
@@ -118,17 +153,17 @@ function dictationPage(){
       <button class="secondary-btn" id="repeatPhrase">↻ Repeteix</button>
       <label class="muted">Velocitat <select id="voiceSpeed"><option value=".65" ${state.voiceRate==.65?"selected":""}>Lenta</option><option value=".82" ${state.voiceRate==.82?"selected":""}>Normal</option><option value="1" ${state.voiceRate==1?"selected":""}>Ràpida</option></select></label>
     </div>
-    <textarea class="exercise-textarea" id="dictationAnswer" placeholder="Escriu aquí el dictat..." style="margin-top:16px"></textarea>
+    <textarea class="exercise-textarea" id="dictationAnswer" data-draft="dictation-${item.id}" placeholder="Escriu aquí el dictat..." style="margin-top:16px"></textarea>
     <div class="exercise-footer"><span class="muted" id="dictationStatus">Preparat per escriure</span><button class="primary-btn" id="checkDictation">Corregir</button></div>
     <div id="dictationResult"></div>`,
     `<p class="muted">Si el navegador no ofereix veu catalana, podràs llegir el text original després de corregir.</p>`);
 }
 
 function completionPage(){
-  const item=[...completions].sort((a,b)=>Math.abs(a.level-state.level)-Math.abs(b.level-state.level))[0];
+  const item=pickExercise(completions);
   const parts=item.text.split("_____");
   let html="";
-  parts.forEach((p,i)=>{html+=esc(p);if(i<item.blanks.length)html+=` <input class="blank-input" id="blank-${i}" style="display:inline;width:150px;padding:8px" autocomplete="off"> `});
+  parts.forEach((p,i)=>{html+=esc(p);if(i<item.blanks.length)html+=` <input class="blank-input" id="blank-${i}" data-draft="completion-${item.id}-${i}" style="display:inline;width:150px;padding:8px" autocomplete="off"> `});
   return exerciseShell("Completa els textos","Gramàtica i vocabulari",`
     <div style="display:flex;justify-content:space-between"><h2>${esc(item.title)}</h2><span class="status-pill">${esc(item.category)}</span></div>
     <p style="font-size:18px;line-height:2">${html}</p>
@@ -138,11 +173,11 @@ function completionPage(){
 }
 
 function correctionPage(){
-  const item=[...corrections].sort((a,b)=>Math.abs(a.level-state.level)-Math.abs(b.level-state.level))[0];
+  const item=pickExercise(corrections);
   return exerciseShell("Corregeix les faltes","Revisió lingüística",`
     <div style="display:flex;justify-content:space-between"><h2>${esc(item.title)}</h2><span class="status-pill">${esc(item.category)}</span></div>
     <div class="feedback-item" style="margin-bottom:14px">${esc(item.erroneous)}</div>
-    <textarea class="exercise-textarea" id="correctionAnswer" placeholder="Escriu el text completament corregit..."></textarea>
+    <textarea class="exercise-textarea" id="correctionAnswer" data-draft="correction-${item.id}" placeholder="Escriu el text completament corregit..."></textarea>
     <div class="exercise-footer"><span class="muted">Canvia només allò que calgui corregir.</span><button class="primary-btn" id="checkCorrection">Corregir</button></div>
     <div id="correctionResult"></div>`,
     `<p class="muted">Un text pot tenir diverses faltes. Conserva les idees i corregiu exclusivament la forma incorrecta.</p>`);
@@ -169,7 +204,7 @@ function statsPage(){
   return `<div class="page-head"><div><span class="eyebrow">Anàlisi</span><h1>Estadístiques</h1><p class="muted">Visualitza l’evolució i les àrees que necessiten reforç.</p></div></div>
   <div class="grid stats-grid">
     <section class="card chart-card"><h2>Evolució de l'exactitud</h2><div class="chart-wrap"><svg viewBox="0 0 300 220" role="img" aria-label="Gràfic d'evolució"><path d="M20 210H280M20 210V20" fill="none" stroke="var(--line)"/><polyline points="${coords}" fill="none" stroke="var(--primary)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><g fill="var(--primary)">${y.map((v,i)=>`<circle cx="${20+i*(260/Math.max(1,y.length-1))}" cy="${210-v*1.7}" r="5"/>`).join("")}</g></svg></div></section>
-    <section class="card"><span class="eyebrow">Resum global</span><h2>${accuracy}%</h2><p class="muted">Exactitud mitjana</p><div class="activity-row"><span>Nivell</span><strong>${state.level}/200</strong></div><div class="activity-row"><span>Exercicis</span><strong>${state.completed}</strong></div><div class="activity-row"><span>Temps</span><strong>${formatTime(state.studySeconds)}</strong></div></section>
+    <section class="card"><span class="eyebrow">Resum global</span><h2>${accuracy}%</h2><p class="muted">Exactitud mitjana</p><div class="activity-row"><span>Nivell</span><strong>${state.level}/${curriculum.length}</strong></div><div class="activity-row"><span>Exercicis</span><strong>${state.completed}</strong></div><div class="activity-row"><span>Temps</span><strong>${formatTime(state.studySeconds)}</strong></div></section>
   </div>
   <div class="grid" style="grid-template-columns:1fr 1fr;margin-top:16px">
     <section class="card"><h2>Faltes recurrents</h2>${topMistakes.length?topMistakes.map(([n,c])=>`<div class="bar-row"><span>${esc(n)}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.min(100,c*20)}%"></div></div><strong>${c}</strong></div>`).join(""):`<p class="muted">Encara no hi ha errors registrats.</p>`}</section>
@@ -195,7 +230,7 @@ function dailyPage(){
   const item=pool[index];
   return exerciseShell("Repte diari","Exercici del dia",`
     <div style="display:flex;justify-content:space-between"><h2>Pràctica ràpida</h2><span class="status-pill">+80 XP</span></div>
-    ${item.text?`<p style="line-height:2">${item.text.replace("_____",`<input class="blank-input" id="dailyAnswer" style="display:inline;width:160px;padding:8px">`)}</p>`:`<div class="feedback-item">${esc(item.erroneous)}</div><textarea class="exercise-textarea" id="dailyAnswer" placeholder="Escriu la versió corregida..." style="margin-top:12px"></textarea>`}
+    ${item.text?`<p style="line-height:2">${item.text.replace("_____",`<input class="blank-input" id="dailyAnswer" data-draft="daily-${today}" style="display:inline;width:160px;padding:8px">`)}</p>`:`<div class="feedback-item">${esc(item.erroneous)}</div><textarea class="exercise-textarea" id="dailyAnswer" data-draft="daily-${today}" placeholder="Escriu la versió corregida..." style="margin-top:12px"></textarea>`}
     <div class="exercise-footer"><span class="muted">Disponibilitat: avui</span><button class="primary-btn" id="checkDaily">Completar repte</button></div><div id="dailyResult"></div>`,
     `<p class="muted">El repte canvia cada dia i només es pot completar una vegada.</p>`);
 }
@@ -224,10 +259,11 @@ function scoreAttempt(score,category,title){
   addXP(Math.round(25+score*.25),{title,category,score});
 }
 function bindPage(){
+  bindDrafts();
   document.querySelectorAll("[data-topic]").forEach(el=>el.onclick=()=>navigate("review/"+el.dataset.topic));
   const play=document.querySelector("#playDictation");
   if(play){
-    const item=[...dictations].sort((a,b)=>Math.abs(a.level-state.level)-Math.abs(b.level-state.level))[0];
+    const item=pickExercise(dictations);
     const speak=()=>{
       speechSynthesis.cancel();
       const voices=speechSynthesis.getVoices();
@@ -252,7 +288,7 @@ function bindPage(){
     };
   }
   const cc=document.querySelector("#checkCompletion");if(cc){
-    const item=[...completions].sort((a,b)=>Math.abs(a.level-state.level)-Math.abs(b.level-state.level))[0];
+    const item=pickExercise(completions);
     cc.onclick=()=>{let all=true;const details=[];
       item.blanks.forEach((answer,i)=>{const val=(document.querySelector("#blank-"+i)?.value||"").trim();const ok=normalize(val)===normalize(answer);all=all&&ok;details.push(`<div class="feedback-item ${ok?"correct":"incorrect"}"><strong>${i+1}.</strong> ${ok?"Correcte":"Resposta: "+esc(answer)} — ${esc(item.explanation)}</div>`)});
       const score=all?100:Math.round(details.filter(x=>x.includes("correct")).length/item.blanks.length*100);
@@ -260,7 +296,7 @@ function bindPage(){
     };
   }
   const cr=document.querySelector("#checkCorrection");if(cr){
-    const item=[...corrections].sort((a,b)=>Math.abs(a.level-state.level)-Math.abs(b.level-state.level))[0];
+    const item=pickExercise(corrections);
     cr.onclick=()=>{const ans=(document.querySelector("#correctionAnswer").value||"").trim();if(!ans){toast("Escriu la versió corregida.");return}
       const score=normalize(ans)===normalize(item.correct)?100:correctionScore(normalize(ans),normalize(item.correct));
       const fb=item.explanations.map(e=>`<div class="feedback-item">${esc(e)}</div>`).join("");
